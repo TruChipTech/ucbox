@@ -1,0 +1,11 @@
+/build/
+/build-*/
+/output*/
+/ucbox
+/ucbox-*
+*.o
+*.tmp
+.tmpconfig*
+/.config
+/.config.old
+/defconfig

@@ -1,0 +1,329 @@
+# SPDX-License-Identifier: MIT
+#
+# ucbox configuration (Kconfig)
+#
+#   make menuconfig        interactive menu
+#   make defconfig         everything enabled
+#   make tiny_defconfig    small rescue profile
+#
+# The list of commands is in applets/Config.in, generated from the
+# comments in applets/*.c by scripts/genkconfig.sh.
+
+mainmenu "ucbox Configuration"
+
+menu "Build options"
+
+choice
+	prompt "Compiler"
+	default TOOLCHAIN_AUTO
+	help
+	  Which C compiler builds ucbox. A compiler given on the make
+	  command line (make CC=clang) always takes precedence.
+
+config TOOLCHAIN_AUTO
+	bool "Auto-detect (musl-gcc if installed, else cc)"
+
+config TOOLCHAIN_CUSTOM
+	bool "Custom compiler"
+
+endchoice
+
+config CC
+	string "Compiler command"
+	depends on TOOLCHAIN_CUSTOM
+	default "cc"
+	help
+	  The compiler to run, for example "clang" or a cross compiler
+	  such as "aarch64-linux-musl-gcc".
+
+choice
+	prompt "Linking"
+	default LINK_AUTO
+
+config LINK_AUTO
+	bool "Auto (static with musl, dynamic otherwise)"
+
+config LINK_STATIC
+	bool "Static"
+	help
+	  A static binary runs on any Linux system of the same CPU
+	  architecture, with no shared libraries. Smallest with musl;
+	  static glibc binaries are much larger.
+
+config LINK_DYNAMIC
+	bool "Dynamic"
+
+endchoice
+
+config OPT
+	string "Optimization flags"
+	default "-Os"
+	help
+	  -Os gives the smallest binary. -O2 is faster and about 15% larger.
+
+config HARDEN
+	bool "Keep distribution hardening flags"
+	default n
+	help
+	  Many distributions enable stack protection, _FORTIFY_SOURCE and
+	  CET by default. Leaving this off disables them and saves about
+	  3% of the binary size. Say Y to keep them.
+
+config EXTRA_CFLAGS
+	string "Extra compiler flags"
+	default ""
+	help
+	  Added to every compile, for example "-march=armv7-a".
+
+config EXTRA_LDFLAGS
+	string "Extra linker flags"
+	default ""
+
+endmenu
+
+menu "Features"
+
+config FEATURE_HELP
+	bool "Help text for every command (--help)"
+	default y
+	help
+	  Every command prints usage, a description and its options with
+	  --help, and a synopsis on usage errors. Costs about 20 KB.
+
+config FEATURE_SUGGEST
+	bool "Suggest commands for typos (\"did you mean\")"
+	default y
+	help
+	  "ucbox ehco" answers "Did you mean: echo?".
+
+config FEATURE_COLOR
+	bool "Colored output on terminals"
+	default y
+	help
+	  Colors in ls, tree, grep, hexdump, sysinfo and the shell prompt.
+	  Used only when writing to a terminal; the NO_COLOR environment
+	  variable turns colors off at run time.
+
+config FEATURE_INSTALL
+	bool "Self-installation (ucbox --install / --uninstall)"
+	default y
+	help
+	  "ucbox --install DIR" creates a link in DIR for every command;
+	  "--uninstall DIR" removes links that point to this binary.
+
+config FEATURE_SENDFILE
+	bool "Zero-copy file copying with sendfile()"
+	default y
+	help
+	  cat, cp and mv let the kernel copy file data directly, falling
+	  back to read/write when that is not possible.
+
+config FEATURE_PREFER_APPLETS
+	bool "Run built-in commands before searching PATH"
+	default y
+	help
+	  When a command (sh, env, xargs, find -exec, timeout, watch) runs
+	  another command, use the built-in one first. Faster, and works
+	  without links installed. With N, PATH is searched first and the
+	  built-in commands are a fallback.
+
+config FEATURE_SH_EDIT
+	bool "Shell: line editing, history and TAB completion"
+	default y
+	depends on SH
+	help
+	  Interactive sh gets cursor movement, history in ~/.ucsh_history
+	  and completion of commands and file names. Costs about 4 KB.
+
+endmenu
+
+menu "System"
+
+choice
+	prompt "Init system"
+	default INIT_UCBOX
+	help
+	  The init system "make rootfs" sets up. It decides the format of
+	  /etc/inittab and the start-up scripts placed in the image.
+
+config INIT_UCBOX
+	bool "ucbox init (built in)"
+	help
+	  Small built-in init: /etc/inittab with sysinit, respawn,
+	  askfirst, shutdown ... entries, /etc/init.d/rcS at boot and
+	  /etc/init.d/rcK at shutdown. Needs the init command (and reboot
+	  for halt/poweroff/reboot), enabled by default.
+
+config INIT_SYSVINIT
+	bool "sysvinit"
+	help
+	  Lay the image out for sysvinit: inittab with runlevels,
+	  /etc/init.d/rc and /etc/rcN.d/ start (S) and kill (K) links.
+	  The sysvinit programs (/sbin/init, /sbin/shutdown) come from the
+	  overlay directory. ucbox init understands this layout too, so
+	  the image still boots without them (see the fallback option).
+
+config INIT_SYSTEMD
+	bool "systemd"
+	help
+	  Lay the image out for systemd: /sbin/init -> systemd, a default
+	  target, fstab, and a service that runs a shell on the console.
+	  systemd itself comes from the overlay directory or is copied
+	  from the build host. systemd requires udev as device manager.
+
+endchoice
+
+choice
+	prompt "Device manager"
+	default DEV_UDEV if INIT_SYSTEMD
+	default DEV_MDEV
+	help
+	  What creates the device nodes in /dev at boot and on hotplug.
+
+config DEV_MDEV
+	bool "mdev (built in)"
+	depends on !INIT_SYSTEMD
+	help
+	  ucbox mdev: coldplug with "mdev -s" at boot, then "mdev -d"
+	  handles hotplug events. Rules in /etc/mdev.conf.
+
+config DEV_UDEV
+	bool "udev (systemd-udevd or eudev)"
+	help
+	  Start udevd at boot and replay events with "udevadm trigger".
+	  The udev programs come from the overlay directory or are copied
+	  from the build host. If udevd is missing at boot, the start-up
+	  script falls back to mdev (when built) or devtmpfs.
+
+config DEV_DEVTMPFS
+	bool "Static: kernel devtmpfs only"
+	help
+	  Only mount devtmpfs: the kernel creates the nodes, with default
+	  owners and permissions and no hotplug actions.
+
+endchoice
+
+endmenu
+
+menu "Root filesystem (make rootfs)"
+
+config ROOTFS_OUTPUT
+	string "Output directory"
+	default "output"
+	help
+	  "make rootfs" writes the root filesystem tree (OUTPUT/rootfs) and
+	  the images selected below into this directory.
+
+config ROOTFS_CPIO
+	bool "initramfs image (rootfs.cpio.gz)"
+	default y
+	help
+	  Boot it directly: qemu -kernel bzImage -initrd rootfs.cpio.gz, or
+	  use it as the kernel's initramfs. Files are owned by root and
+	  /dev/console and /dev/null are included, without needing root.
+
+config ROOTFS_TAR
+	bool "tar archive (rootfs.tar.gz)"
+	default y
+	help
+	  For unpacking onto a partition or importing as a container image.
+
+config ROOTFS_EXT4
+	bool "ext4 disk image (rootfs.ext4)"
+	default n
+	help
+	  Needs mke2fs (e2fsprogs) on the build host.
+
+config ROOTFS_EXT4_SIZE
+	string "ext4 image size"
+	depends on ROOTFS_EXT4
+	default "32M"
+
+config ROOTFS_HOSTNAME
+	string "Host name"
+	default "ucbox"
+
+config ROOTFS_CONSOLE_SHELL
+	bool "Login or shell on the console"
+	default y
+	help
+	  Start a login prompt (or a shell, see below) on /dev/console. The
+	  kernel console is chosen with console= on the kernel command line.
+
+config ROOTFS_LOGIN
+	bool "Log in on consoles (getty + login)"
+	default y
+	help
+	  Consoles show /etc/issue and a "login:" prompt (getty and login).
+	  root has no password in the generated image: press Enter at the
+	  password-less login. Set one with passwd, or in the overlay's
+	  /etc/shadow. Without this option consoles get a shell directly.
+
+config ROOTFS_SERIAL_TTYS
+	string "Extra logins/shells on these terminals"
+	default ""
+	help
+	  Space separated terminal names, e.g. "tty2 ttyS1". Each gets a
+	  login prompt (or shell) that is restarted when it exits.
+
+config ROOTFS_SERIAL_BAUD
+	string "Speed of the extra serial terminals"
+	default "115200"
+
+config ROOTFS_NET
+	bool "Configure the network at boot"
+	default y
+	help
+	  /etc/init.d/rcS brings up the loopback interface and runs the
+	  DHCP client (udhcpc) on the interfaces below; it continues in the
+	  background if no DHCP server answers.
+
+config ROOTFS_DHCP_IFACES
+	string "Interfaces configured by DHCP"
+	depends on ROOTFS_NET
+	default "eth0"
+
+config ROOTFS_OVERLAY
+	string "Overlay directory"
+	default ""
+	help
+	  A directory whose contents are copied over the generated tree:
+	  your own files, configuration, and external programs such as
+	  sysvinit, systemd or udev built for the target.
+
+config ROOTFS_HOST_UDEV
+	bool "Copy udev from the build host"
+	depends on DEV_UDEV
+	default y
+	help
+	  Copy udevadm, udevd and the udev rules from this machine, with
+	  the shared libraries they need. Only useful when the target has
+	  the same CPU architecture as the build host.
+
+config ROOTFS_HOST_SYSTEMD
+	bool "Copy systemd from the build host (experimental)"
+	depends on INIT_SYSTEMD
+	default n
+	help
+	  Copy systemd, its helper programs, unit files and libraries from
+	  this machine. Produces a large image; a systemd built for the
+	  target in the overlay directory is the better choice.
+
+config ROOTFS_HOST_BINS
+	string "Other host programs to copy (with their libraries)"
+	default ""
+	help
+	  Space separated absolute paths, e.g. "/sbin/modprobe /usr/sbin/ip".
+
+config ROOTFS_INIT_FALLBACK
+	bool "Use ucbox init when the selected init is missing"
+	depends on !INIT_UCBOX
+	default y
+	help
+	  If the overlay does not provide the selected init (sysvinit or
+	  systemd), point /sbin/init at ucbox init so the image still
+	  boots. ucbox init reads sysvinit-style inittab files.
+
+endmenu
+
+source "applets/Config.in"

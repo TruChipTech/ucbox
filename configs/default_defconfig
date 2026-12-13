@@ -1,0 +1,2 @@
+# Default profile: every command and feature (all Kconfig defaults).
+# Load with: make defconfig
